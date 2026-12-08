@@ -3,8 +3,8 @@ title: "STAT 4620 Final Project"
 author: "Group 4"
 date: "2026-12-08"
 output:
-  pdf_document: default
   html_document: default
+  pdf_document: default
 ---
 
 ```{r setup}
@@ -16,16 +16,45 @@ library(car)
 
 # Part I: Exploratory Data Analysis (EDA)
 
+No codebook was provided, so we first explore every variable to understand what the data describe. All exploration uses the training set only; the test set is checked only for data quality, so that it plays no part in building the model.
+
 ## Q1 Are there any problems with the data?
 ```{r q1-check}
 dim(train); dim(test) # dimension check
 str(train) # structure check: type of each variable
 ```
 
-```{r q1-datasetModification}
-train$X <- NULL; test$X <- NULL # X appears to only be an index variable, which we have no need for.
+The training set has `r nrow(train)` rows and the test set has `r nrow(test)` rows, with the same `r ncol(train)` columns. Many variable names appear twice, once with the suffix `.x` and once with `.y`.
 
-#Our data contains .x and .y columns, who's origin we can't determine. This splits them into 2 different records.
+Since we do not know in advance which variables matter, we plot the distribution of every variable.
+
+```{r var-dist, fig.width=12, fig.height=9, fig.cap="Distribution of every variable in the training set"}
+# Since dim() shows there are 54 columns. A 6 x 9 = 54 grid would fit them all on one page,
+# but each panel would be too small to read, so we use a 3 x 3 grid.
+par(mfrow = c(3, 3)) # graphical parameters of multi-figure row of combine (3 of rows, 3 of columns)
+for (v in names(train)) barplot(table(train[[v]]), main = v)
+par(mfrow = c(1, 1)) # back to one plot per page for future plots
+```
+
+Reading the variable names together with their values, each row appears to describe one secondary-school student: `age` ranges from `r min(train$age)` to `r max(train$age)`, and the data include the student's school, study time, absences, parents' education and jobs, and three integer scores between 0 and 20 (`G1`, `G2`, `G3`), which appear to be grades. Figure 1 shows several features worth noting:
+
+- **`X` looks like an ID.** Every bar has height 1.
+
+- **Some variables are very unbalanced, and some categories are very rare.** For example, only 9 students answer "no" for higher.x, and only 2 students have Medu = 0. Such variables carry little information.
+
+- **`absences` is strongly right-skewed.** Most students have few absences, but absences.x reaches 75. Strangely, even numbers of absences are much more common than odd numbers.
+
+```{r q1-X}
+length(unique(train$X)) == nrow(train)   # does every student have a different X?
+```
+
+Every student has a different value of `X`. A measured variable would normally have repeated values, so `X` behaves like a row ID with no predictive meaning. We remove it from both sets.
+
+```{r q1-datasetModification}
+train$X <- NULL; test$X <- NULL # X appears to only be an index variable.
+
+#Our data contains .x and .y columns, who's origin we can't determine. 
+#This splits them into 2 different records.
 train_long <- train |>
   pivot_longer(
     cols = matches("\\.(x|y)$"),
@@ -34,17 +63,51 @@ train_long <- train |>
   )
 ```
 
-```{r q1-figure}
-par(mfrow = c(4, 4)) # graphical parameters of multi-figure row of combine (# of rows, # of columns)
-par(mfrow = c(1, 1)) # back to one plot per page
+### Zeros in the grades
+
+```{r q1-zeros}
+# number of students with a grade of exactly 0, for each exam and each version
+rbind(x = c(G1 = sum(train$G1.x == 0), G2 = sum(train$G2.x == 0), G3 = sum(train$G3.x == 0)),
+      y = c(G1 = sum(train$G1.y == 0), G2 = sum(train$G2.y == 0), G3 = sum(train$G3.y == 0)))
 ```
-*[Describe what looks unusual in Figure]*
+
+`r sum(train$G3.x == 0)` students have `G3.x` = 0, and they are separated by a gap from the next lowest grade. Yet no student has `G1.x` = 0 (the lowest `G1.x` is `r min(train$G1.x)`). If these zeros came from very weak students, we would expect low but non-zero earlier grades and no gap. A more likely explanation is that these students did not take the later exams. If `G3` is the response, these points may strongly affect a linear model, so we will need to decide how to handle them.
+
+### Why do many variables appear twice?
+
+```{r q1-pairs}
+x <- grep("\\.x$", names(train), value = TRUE) #gets all the .x columns
+xc <- sub("\\.x$", "", x) #removes .x from them
+xc
+
+y <- grep("\\.y$", names(train), value = TRUE) #Same thing with y
+yc <- sub("\\.y$", "", y)
+all(xc == yc)
+```
+
+This indicates that the `.x` and `.y` variables are likely two different records from the same schema put into a single record, joined on the columns that do not have `.x` and `.y`.
+
+```{r}
+#colSums get total count of matching .x and .y for each column type
+#Divide by nrow to turn this into proportion of matching, then sort
+sort(colSums(train[x] == train[y]) / nrow(train))
+```
+
+Many of the variables have a high rate of matching (high colinearity). In particular, columns that seem to be per student (`studytime`, `famrel`, etc.) seem to have incredibly high rates of matching, while columns that could be per class (`G1`, `absences`, etc.) don't.
 
 ## Q2 What kinds of variables do you have?
 ```{r}
 summary(train_long) # summary check
 ```
 This dataset contains a series of numerical and factor variables, all of which seem to be analyzing students. Age ranges from 15-22, which suggests a middle school, high school, or college setting (or equivalent). `G1`, `G2`, `G3` are the only variables which are not particularly self explanatory. As such, we are going to attempt to use one of those as our response, particularly `G3`.
+
+The meanings are inferred from the names and values, since no codebook was provided.
+
+- **Binary (two categories)**, e.g. `sex` (F/M), `address` (R/U, probably rural/urban), `famsize` (GT3/LE3, probably more than 3 / at most 3 family members), and the yes/no variables such as `higher` and `internet`.
+- **Nominal (several categories, no order)**, e.g. `Mjob`, `Fjob`, `reason`, `guardian`.
+- **Ordinal ratings (integers 1–5 or 0–4)**, e.g. `Medu`, `Fedu`, `studytime`, `famrel`, `freetime`, `goout`, `Dalc`, `Walc`, `health`. These are stored as numbers but are really ordered categories.
+- **Counts**, e.g. `failures` and `absences`.
+- **Scores**, `G1`, `G2`, `G3` (integers from 0 to 20).
 
 ## Q3 Is there any missing data?
 ```{r}
