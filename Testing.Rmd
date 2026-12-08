@@ -6,8 +6,8 @@ output: html_document
 ---
 
 ```{r setup}
-train <- read.csv("train.csv")
-test <- read.csv("test.csv")
+train <- read.csv("train.csv", stringsAsFactors = TRUE)
+test <- read.csv("test.csv", stringsAsFactors = TRUE)
 ```
 
 ```{r}

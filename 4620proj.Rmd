@@ -2,12 +2,15 @@
 title: "STAT 4620 Final Project"
 author: "Group 4"
 date: "2026-12-08"
-output: html_document
+output:
+  pdf_document: default
+  html_document: default
 ---
 
 ```{r setup}
-train <- read.csv("train.csv")
-test <- read.csv("test.csv")
+train <- read.csv("train.csv", stringsAsFactors = TRUE)
+test <- read.csv("test.csv", stringsAsFactors = TRUE)
+library(tidyr)
 ```
 
 # Part I: Exploratory Data Analysis (EDA)
@@ -19,11 +22,15 @@ str(train) # structure check: type of each variable
 ```
 
 ```{r q1-datasetModification}
-train$X <- NULL; test$X <- NULL # I think X should be remove because it looks weird, plz think exact reasons afterwards
+train$X <- NULL; test$X <- NULL # X appears to only be an index variable, which we have no need for.
 
-# from str(train) above, the variables are of two types: numeric and character
-num_vars <- names(train)[sapply(train, is.numeric)] # numeric columns
-chr_vars <- names(train)[sapply(train, is.character)] # character columns
+#Our data contains .x and .y columns, who's origin we can't determine. This splits them into 2 different records.
+train_long <- train |>
+  pivot_longer(
+    cols = matches("\\.(x|y)$"),
+    names_to = c(".value", "source"),
+    names_pattern = "^(.*)\\.(x|y)$"
+  )
 ```
 
 ```{r q1-figure}
