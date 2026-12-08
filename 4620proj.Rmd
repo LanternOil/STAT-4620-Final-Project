@@ -1,0 +1,70 @@
+---
+title: "STAT 4620 Final Project"
+author: "Group 4"
+date: "2026-12-08"
+output: html_document
+---
+
+```{r setup}
+train <- read.csv("train.csv")
+test <- read.csv("test.csv")
+```
+
+# Part I: Exploratory Data Analysis (EDA)
+
+## Q1 Are there any problems with the data?
+```{r q1-check}
+dim(train); dim(test) # dimension check
+str(train) # structure check: type of each variable
+```
+
+```{r q1-datasetModification}
+train$X <- NULL; test$X <- NULL # I think X should be remove because it looks weird, plz think exact reasons afterwards
+
+# from str(train) above, the variables are of two types: numeric and character
+num_vars <- names(train)[sapply(train, is.numeric)] # numeric columns
+chr_vars <- names(train)[sapply(train, is.character)] # character columns
+```
+
+```{r q1-figure}
+par(mfrow = c(4, 4)) # graphical parameters of multi-figure row of combine (# of rows, # of columns)
+par(mfrow = c(1, 1)) # back to one plot per page
+```
+*[Describe what looks unusual in Figure]*
+
+## Q2 What kinds of variables do you have?
+```{r}
+summary(train) # summary check
+```
+*[Describe]*
+
+## Q3 Is there any missing data?
+```{r}
+sum(is.na(train)); sum(is.na(test))
+```
+There are no missing values in either the training or test set.
+
+## Q4 Does there appear to be potentially problematic collinearity among the predictor variables?
+```{r}
+
+```
+*[Describe which pairs of variables are highly correlated and whether this is a concern.]*
+
+## Q5 Can you detect early signs of which variables are likely to be important in predicting the response?
+```{r}
+
+```
+
+## Q6 What key figures or numerical summaries describe the most important aspects of the data?
+```{r}
+
+```
+
+## Q7 Does your EDA suggest which modeling approaches you should try?
+```{r}
+
+```
+
+```{r}
+
+```
