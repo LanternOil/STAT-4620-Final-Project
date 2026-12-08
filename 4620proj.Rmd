@@ -11,6 +11,7 @@ output:
 train <- read.csv("train.csv", stringsAsFactors = TRUE)
 test <- read.csv("test.csv", stringsAsFactors = TRUE)
 library(tidyr)
+library(car)
 ```
 
 # Part I: Exploratory Data Analysis (EDA)
@@ -41,9 +42,9 @@ par(mfrow = c(1, 1)) # back to one plot per page
 
 ## Q2 What kinds of variables do you have?
 ```{r}
-summary(train) # summary check
+summary(train_long) # summary check
 ```
-*[Describe]*
+This dataset contains a series of numerical and factor variables, all of which seem to be analyzing students. Age ranges from 15-22, which suggests a middle school, high school, or college setting (or equivalent). `G1`, `G2`, `G3` are the only variables which are not particularly self explanatory. As such, we are going to attempt to use one of those as our response, particularly `G3`.
 
 ## Q3 Is there any missing data?
 ```{r}
@@ -53,14 +54,18 @@ There are no missing values in either the training or test set.
 
 ## Q4 Does there appear to be potentially problematic collinearity among the predictor variables?
 ```{r}
+# Select only numeric columns
+num_train <- train_long[, sapply(train_long, is.numeric)]
 
+# Compute correlation matrix
+cor_mat <- cor(num_train, use = "pairwise.complete.obs", method = "pearson")
+corrplot::corrplot(cor_mat, type = "lower")
 ```
-*[Describe which pairs of variables are highly correlated and whether this is a concern.]*
+It seems that `G1`, `G2`, `G3` are highly collinear with each other. Failures has some effect, and `Walc` and `Dalc` show some collinearity, as does `Medu` and `Fedu`
 
 ## Q5 Can you detect early signs of which variables are likely to be important in predicting the response?
-```{r}
 
-```
+Since we are dealing with prediction, having collinear variables across a large dataset is actually quite helpful. When we model on those, we can use ridge or lasso regression to eliminate the ones that don't have predictive impact.
 
 ## Q6 What key figures or numerical summaries describe the most important aspects of the data?
 ```{r}
@@ -68,10 +73,5 @@ There are no missing values in either the training or test set.
 ```
 
 ## Q7 Does your EDA suggest which modeling approaches you should try?
-```{r}
 
-```
-
-```{r}
-
-```
+At the moment, there's no smoking gun solution. The collinearity plot is the most helpful figure so far, but we still need to explore our options and compare MSEs.
