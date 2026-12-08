@@ -1,0 +1,33 @@
+---
+title: "Testing"
+author: "Group 4"
+date: "2026-12-08"
+output: html_document
+---
+
+```{r setup}
+train <- read.csv("train.csv")
+test <- read.csv("test.csv")
+```
+
+```{r}
+x <- grep("\\.x$", names(train), value = TRUE) #gets all the .x columns
+xc <- sub("\\.x$", "", x) #removes .x from them
+xc
+```
+
+```{r}
+y <- grep("\\.y$", names(train), value = TRUE) #Same thing with y
+yc <- sub("\\.y$", "", y)
+all(xc == yc)
+```
+
+This indicates that the `.x` and `.y` variables are likely two different records from the same schema put into a single record, joined on the columns that do not have `.x` and `.y`.
+
+```{r}
+#colSums get total count of matching .x and .y for each column type
+#Divide by nrow to turn this into proportion of matching, then sort
+sort(colSums(train[x] == train[y]) / nrow(train))
+```
+
+Many of the variables have a high rate of matching (high colinearity). In particular, columns that seem to be per student (`studytime`, `famrel`, etc.) seem to have incredibly high rates of matching, while columns that could be per class (`G1`, `absences`, etc.) don't.
