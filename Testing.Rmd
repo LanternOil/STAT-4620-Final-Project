@@ -31,3 +31,46 @@ sort(colSums(train[x] == train[y]) / nrow(train))
 ```
 
 Many of the variables have a high rate of matching (high colinearity). In particular, columns that seem to be per student (`studytime`, `famrel`, etc.) seem to have incredibly high rates of matching, while columns that could be per class (`G1`, `absences`, etc.) don't.
+
+
+
+Lasso for the data:
+```{r}
+library(glmnet)
+read_long <- function(path) {
+  d <- read.csv(path, stringsAsFactors = FALSE)
+  names(d)[1] <- "student_id"
+  shared <- !grepl("\\.[xy]$", names(d))
+  rows <- lapply(c("x", "y"), function(cl) {
+    z <- d[, shared | endsWith(names(d), paste0(".", cl))]
+    names(z) <- sub("\\.[xy]$", "", names(z))
+    z$class <- cl
+    z
+  })
+  z <- do.call(rbind, rows)
+  z$class <- factor(z$class, levels = c("x", "y"))
+  z$H <- pmax(10 - z$G2, 0)
+  stopifnot(!anyNA(z), all(table(z$student_id) == 2), !anyDuplicated(z[, c("student_id", "class")]))
+  z
+}
+train <- read_long("train.csv")
+```
+
+```{r}
+x <- model.matrix(G3 ~ ., data = train)[, -1] #drop the intercept column;
+y <- train$G3
+```
+
+
+```{r}
+set.seed(1) 
+lasso <- cv.glmnet(x, y, alpha = 1, lambda = 10^seq(5, -2, length = 1000)) #alpha=1 is lasso, CV uses K=10 by default
+lasso$lambda.min
+```
+
+```{r}
+coefs <- coef(lasso, s = "lambda.min")
+coefs <- setNames(as.vector(coefs), rownames(coefs))
+coefs[order(abs(coefs), decreasing = TRUE)]
+```
+
