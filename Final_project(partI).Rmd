@@ -1,0 +1,163 @@
+---
+title: "STAT 4620 Final Project"
+author: "Group 4"
+date: "2026-12-08"
+output:
+  pdf_document: default
+---
+
+```{r setup}
+train <- read.csv("train.csv", stringsAsFactors = TRUE)
+test <- read.csv("test.csv", stringsAsFactors = TRUE)
+library(tidyr)
+library(car)
+```
+
+# Part I: Exploratory Data Analysis (EDA)
+
+**Goal:** We chose G3 as the response because it looks like an outcome rather than a background characteristic.
+
+## Q1 Are there any problems with the data?
+```{r q1-check}
+dim(train); dim(test) # dimension check
+str(train) # structure check: type of each variable
+```
+
+The training set has `r nrow(train)` rows and the test set has `r nrow(test)` rows, with the same `r ncol(train)` columns. Many variable appear twice with the suffix `.x` and `.y`.
+
+```{r var-dist, fig.width=12, fig.height=9, fig.cap="Distribution of every variable in the training set"}
+# Since dim() shows there are 54 columns. A 6 x 9 = 54 grid would fit them all on one page,
+# but each panel would be too small to read, so we use a 3 x 3 grid.
+par(mfrow = c(3, 3))
+for (v in names(train)) barplot(table(train[[v]]), main = v)
+par(mfrow = c(1, 1))
+```
+
+Each row appears to describe a student whose `age` ranges from `r min(train$age)` to `r max(train$age)`, and the data include the school, study time and so on. Specifically:
+
+- **`X` looks like an ID.** Every bar has height 1.
+- **Some variables are very unbalanced, and some categories are very rare.** For example, only 9 students answer "no" for higher.x, and only 2 students have Medu = 0. Such variables carry little information.
+- **`absences` is strongly right-skewed.** Most students have few absences, but absences.x reaches 75. Strangely, even numbers of absences are much more common than odd numbers.
+
+```{r q1-X}
+length(unique(train$X)) == nrow(train)   # does every student have a different X?
+```
+
+Every student has a different value of `X`, which looks like an ID, so remove it from both sets.
+
+```{r q1-datasetModification}
+train$X <- NULL; test$X <- NULL # X appears to only be an index variable.
+
+#Our data contains .x and .y columns, who's origin we can't determine. 
+#This splits them into 2 different records.
+train_long <- train |>
+  pivot_longer(
+    cols = matches("\\.(x|y)$"),
+    names_to = c(".value", "source"),
+    names_pattern = "^(.*)\\.(x|y)$"
+  )
+```
+
+### Why do many variables appear twice?
+
+```{r q1-pairs}
+x <- grep("\\.x$", names(train), value = TRUE) #gets all the .x columns
+xc <- sub("\\.x$", "", x) #removes .x from them
+xc
+
+y <- grep("\\.y$", names(train), value = TRUE) #Same thing with y
+yc <- sub("\\.y$", "", y)
+all(xc == yc)
+```
+
+This indicates that the `.x` and `.y` variables are likely two different records with the same format.
+
+```{r}
+#colSums get total count of matching .x and .y for each column type
+#Divide by nrow to turn this into proportion of matching, then sort
+sort(colSums(train[x] == train[y]) / nrow(train))
+```
+
+This table gives, for each pair, the proportion of rows in which the .x and .y values are exactly equal. Variables such as studytime and famrel that seem to describe the person or the family are equal in about 98% of rows, while the G1, G2, G3 are mostly unequal so they appear to be grades. This suggests that each row means a student who took two different courses with different grades while family and study stay the same.
+
+### Zeros in the grades
+
+```{r q1-zeros}
+# number of students with a grade of exactly 0
+rbind(x = c(G1 = sum(train$G1.x == 0), G2 = sum(train$G2.x == 0), G3 = sum(train$G3.x == 0)),
+      y = c(G1 = sum(train$G1.y == 0), G2 = sum(train$G2.y == 0), G3 = sum(train$G3.y == 0)))
+```
+
+`r sum(train$G3.x == 0)` students have `G3.x` = 0, and there  exists an obvious gap from the next lowest grade. Yet no student has `G1.x` = 0. If these zeros came from very weak students, we would expect low but non-zero grades in G1 & G2. A more likely explanation is that these students did not take the later exams.
+
+## Q2 What kinds of variables do you have?
+```{r}
+summary(train_long) # summary check
+```
+
+This dataset contains a series of numerical and factor variables:
+
+- **Binary**: `sex` (F/M), `address` (R/U, probably rural/urban), `famsize` (GT3/LE3, probably Greater Than 3 / Less than or Equal to 3 family members).
+- **Nominal**: `reason`, `guardian`.
+- **Ordinal ratings**: `studytime`, `famrel`.
+- **Counts**: `failures` and `absences`.
+- **Grades**: `G1`, `G2`, `G3`.
+
+## Q3 Is there any missing data?
+```{r}
+sum(is.na(train)); sum(is.na(test))
+```
+There are no missing values in either the training or test set.
+
+## Q4 Does there appear to be potentially problematic collinearity among the predictor variables?
+```{r}
+# Select only numeric columns
+num_train <- train_long[, sapply(train_long, is.numeric)]
+
+# Compute correlation matrix
+cor_mat <- cor(num_train, use = "pairwise.complete.obs", method = "pearson")
+corrplot::corrplot(cor_mat, type = "lower")
+```
+
+It seems that `G1`, `G2`, `G3` are highly collinear with each other. Failures has some effect, and `Walc` and `Dalc` show some collinearity, as does `Medu` and `Fedu`
+
+## Q5 Can you detect early signs of which variables are likely to be important in predicting the response?
+
+```{r q5-num}
+sort(round(cor_mat[, "G3"], 2)) # correlation of each numeric variable with G3
+```
+
+Among the numeric variables, `G1` and `G2` are most strongly related to `G3` (r = `r round(cor_mat["G1", "G3"], 2)` and `r round(cor_mat["G2", "G3"], 2)`). Next is `failures`, which is negative (r = `r round(cor_mat["failures", "G3"], 2)`), means more failures, lower `G3`.
+
+```{r q5-cat, fig.width=12, fig.height=9, fig.cap="G3 within each category of every categorical variable."}
+fac_vars <- c(names(train_long)[sapply(train_long, is.factor)], "source") # categorical columns
+par(mfrow = c(3, 3))
+for (v in fac_vars) boxplot(train_long$G3 ~ train_long[[v]], main = v, xlab = "", ylab = "G3")
+par(mfrow = c(1, 1))
+
+# gap between the highest and lowest category mean of G3
+gap <- sapply(fac_vars, function(v) {
+  m <- tapply(train_long$G3, train_long[[v]], mean) # mean G3 in each category
+  max(m) - min(m)
+})
+gap <- sort(round(gap, 2), decreasing = TRUE)
+gap
+```
+
+Among the categorical variables, the largest differences in mean `G3` between categories are for `` `r names(gap)[1]` ``, `` `r names(gap)[2]` `` and `` `r names(gap)[3]` ``. Some of these gaps come from very small categories (for example, only `r sum(train$higher.x == "no")` students answer "no" for `higher`), so they are less reliable.
+
+`G1` and `G2` would make prediction much easier, but a model that needs them is less useful for predicting `G3` in advance. We will compare models with and without them.
+
+## Q6 What key figures or numerical summaries describe the most important aspects of the data?
+
+- **The distribution plots**: `X` is an ID, `absences` is right-skewed, and some variables are very unbalanced.
+- **The matching table**: each row holds two records of the same student and the grades differ most.
+- **The zero-grade table**: `r sum(train$G3.x == 0)` students have `G3.x` = 0.
+- **The correlation plot**: `G1` and `G2` are closely tied to `G3`, and `failures` is negatively related to it.
+- **The boxplots in Q5**: which categorical variables separate high and low `G3`.
+
+## Q7 Does your EDA suggest which modeling approaches you should try?
+
+Since several predictors are collinear, we plan to use ridge regression or the LASSO, which handle collinearity. The LASSO can also drop predictors with little value.
+
+At the moment, there's no smoking gun solution. The collinearity plot is the most helpful figure so far, but we still need to explore our options and compare MSEs.
