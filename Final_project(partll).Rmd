@@ -1,6 +1,6 @@
 ---
 title: "STAT 4620 Final"
-author: "Ryan Chou"
+author: "Group 4"
 date: "2026-12-08"
 output: pdf_document
 ---
@@ -127,9 +127,25 @@ print(round(coef(final_model), 4))
 
 M1 greatly improves on the mean baseline, showing that G2 is highly informative. M2 only slightly reduces RMSE relative to M1. Adding the other predictors in M3 increases validation RMSE, consistent with unnecessary complexity or overfitting. M4 has the lowest validation RMSE (1.732), compared with 1.741 for M2 and 1.749 for M1. However, M1 has the lowest MAE (0.942). We retain M4 because RMSE is the prespecified primary criterion, while recognizing that its advantage is marginal and a simpler model could reasonably be preferred on interpretability grounds.
 
+```{r}
+library(glmnet)
+x <- model.matrix(G3 ~ . - student_id - absences - H, data = train)[, -1] #drop the intercept column
+y <- train$G3
+ids <- unique(train$student_id)
+set.seed(1)
+foldid <- sample(rep(1:10, length.out = length(ids)))[match(train$student_id, ids)] #keep each student in one fold
+lasso <- cv.glmnet(x, y, alpha = 1, lambda = 10^seq(5, -2, length = 1000), foldid = foldid) #alpha=1 is lasso
+lasso$lambda.min
+sqrt(min(lasso$cvm)) #CV RMSE at lambda.min
+```
+
+**Lasso comparison.** We also fit a lasso regression on the same predictors as M3 to test whether automatic variable selection improves prediction. Lasso minimizes
+$$\frac{1}{2n}\sum_{i=1}^n\left(Y_i-\beta_0-\sum_{j=1}^p\beta_jX_{ij}\right)^2+\lambda\sum_{j=1}^p|\beta_j|,$$
+which shrinks coefficients and can set some exactly to zero. We chose $\lambda$ by 10-fold cross-validation, keeping both observations from each student in the same fold. The selected $\lambda$ was 0.0828, with cross-validation RMSE 1.738, compared with 1.732 for M4. This comparison is approximate, because lasso used different folds, and its RMSE comes from the same cross-validation that chose $\lambda$, which makes it slightly optimistic.
+
 ### 4. Assumptions
 
-All five models use OLS. We assess model-specific residual behavior on the training data and consider the shared repeated-observation structure. For M0, residuals have constant fitted values, so a fitted-value plot and predictor-based Breusch–Pagan test are not informative. Normality and constant variance are especially relevant to classical inference; they are not strict requirements for accurate point predictions. We do not treat the assumption tests as formal independent-observation inference because two rows belong to each student.
+All five models originally evaluated use OLS. We assess model-specific residual behavior on the training data and consider the shared repeated-observation structure. For M0, residuals have constant fitted values, so a fitted-value plot and predictor-based Breusch–Pagan test are not informative. Normality and constant variance are especially relevant to classical inference; they are not strict requirements for accurate point predictions. We do not treat the assumption tests as formal independent-observation inference because two rows belong to each student.
 
 ```{r assumption-summary, echo=FALSE}
 fitted_models <- lapply(models, function(f) lm(f, data = train))
@@ -256,6 +272,16 @@ if (best == "M4") {
 
 Removing G2 and its derived hinge/interaction terms increases cross-validation RMSE by 0.655, much more than removing class (0.007) or G1 (0.002). Thus G2 is the most helpful predictor in the selected model. This does not establish a causal relationship and does not independently rank all variables omitted from M4.
 
+```{r}
+coefs <- coef(lasso, s = "lambda.min")
+coefs <- setNames(as.vector(coefs), rownames(coefs))
+coefs[order(abs(coefs), decreasing = TRUE)]
+```
+
+The lasso results agree with our M4 analysis. Lasso set 26 of 41 predictor coefficients to zero, including study time, free time, going out, health and both alcohol measures. G2 had the largest coefficient (0.950), so each additional G2 point is associated with about one more point of predicted final grade, holding the other variables fixed. G1 was retained but small (0.120), consistent with its small contribution in M4, and class y was associated with a 0.261-point higher predicted grade. Lasso kept several small background effects, such as nursery school attendance (−0.288), family relationship quality (0.185) and past failures (−0.171), but these are much smaller than the effect of a few points of G2 and should be treated as weak associations. Because lasso shrinks coefficients and predictors are measured on different scales, we do not interpret these values as exact effects or as an importance ranking.
+
+Lasso reached the same conclusion: it kept G2 with by far the most influence and dropped most lifestyle variables, including study time and alcohol consumption.
+
 ## Results
 
 After selecting the model using training-data validation, we apply the same preprocessing to `test.csv` and evaluate predictions on 304 student–class observations from 152 students. The script checks that no student identifier appears in both datasets.
@@ -270,3 +296,10 @@ knitr::kable(round(metrics(test$G3, pred), 3))
 
 The selected model achieves test MAE = 1.036, RMSE = 1.649 and predictive $R^2=0.842$. On average, the final-grade prediction is about one grade point away from the observed grade on the 0–20 scale. The model is useful when G2 is available, but this is not a beginning-of-year prediction model. The results are specific to these students and classes. The test dataset was explored earlier in the project, so it should not be described as entirely untouched; the candidate fitting and cross-validation in this analysis use training data only.
 
+## Summary
+
+**Model Choice** We compared five OLS regression models and a lasso regression for predicting students' final grades (G3) after the second grading period. Using repeated five-fold cross-validation that kept each student's two classes together, M4 had the lowest RMSE (1.732). M4 uses G1, G2 and class, allows the G2 slope to change at the passing threshold of 10, and lets each slope differ by class. Its advantage was small: the model using only G2 and class (M1) had RMSE 1.749. Adding all background and lifestyle predictors (M3) made predictions worse. Lasso had cross-validation RMSE 1.738, higher than M4, so we kept M4
+
+**What Predicts Final Grades** G2 was by far the most useful predictor. Removing it from M4 increased cross-validation RMSE by 0.655, compared with 0.007 for class and 0.002 for G1. Lasso reached the same conclusion. It kept G2 with a coefficient of 0.950, so each additional G2 point is associated with about one more point on the final grade. It also set 26 of 41 predictor coefficients to zero, including study time, going out, health and both alcohol measures. These variables may still relate to grades, but they add little predictive value once earlier grades are known.
+
+**Test Performance** On 304 class grades from 152 new students, M4 had MAE = 1.036, RMSE = 1.649 and $R^2$ = 0.842. Predictions missed by about one point on the 0–20 scale on average. Test error was close to cross-validation error, so we found no sign of serious overfitting.
