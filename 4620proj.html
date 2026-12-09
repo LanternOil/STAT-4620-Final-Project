@@ -475,23 +475,22 @@ Distribution of every variable in the training set
 </p>
 </div>
 <pre class="r"><code>par(mfrow = c(1, 1)) # back to one plot per page for future plots</code></pre>
-<p>Reading the variable names together with their values, each row
-appears to describe one secondary-school student: <code>age</code>
-ranges from 15 to 22, and the data include the student’s school, study
-time, absences, parents’ education and jobs, and three integer scores
-between 0 and 20 (<code>G1</code>, <code>G2</code>, <code>G3</code>),
-which appear to be grades. Figure 1 shows several features worth
-noting:</p>
+<p>Each row appears to describe one secondary-school student:
+<code>age</code> ranges from 15 to 22, and the data include the
+student’s school, study time, absences, parents’ education and jobs, and
+three integer scores between 0 and 20 (<code>G1</code>, <code>G2</code>,
+<code>G3</code>), which appear to be grades. Figure 1 shows several
+features worth noting:</p>
 <ul>
-<li><p><strong><code>X</code> looks like an ID.</strong> Every bar has
-height 1.</p></li>
-<li><p><strong>Some variables are very unbalanced, and some categories
-are very rare.</strong> For example, only 9 students answer “no” for
+<li><strong><code>X</code> looks like an ID.</strong> Every bar has
+height 1.</li>
+<li><strong>Some variables are very unbalanced, and some categories are
+very rare.</strong> For example, only 9 students answer “no” for
 higher.x, and only 2 students have Medu = 0. Such variables carry little
-information.</p></li>
-<li><p><strong><code>absences</code> is strongly right-skewed.</strong>
+information.</li>
+<li><strong><code>absences</code> is strongly right-skewed.</strong>
 Most students have few absences, but absences.x reaches 75. Strangely,
-even numbers of absences are much more common than odd numbers.</p></li>
+even numbers of absences are much more common than odd numbers.</li>
 </ul>
 <pre class="r"><code>length(unique(train$X)) == nrow(train)   # does every student have a different X?</code></pre>
 <pre><code>## [1] TRUE</code></pre>
@@ -509,22 +508,6 @@ train_long &lt;- train |&gt;
     names_to = c(&quot;.value&quot;, &quot;source&quot;),
     names_pattern = &quot;^(.*)\\.(x|y)$&quot;
   )</code></pre>
-<div id="zeros-in-the-grades" class="section level3">
-<h3>Zeros in the grades</h3>
-<pre class="r"><code># number of students with a grade of exactly 0, for each exam and each version
-rbind(x = c(G1 = sum(train$G1.x == 0), G2 = sum(train$G2.x == 0), G3 = sum(train$G3.x == 0)),
-      y = c(G1 = sum(train$G1.y == 0), G2 = sum(train$G2.y == 0), G3 = sum(train$G3.y == 0)))</code></pre>
-<pre><code>##   G1 G2 G3
-## x  0 10 23
-## y  0  0  4</code></pre>
-<p>23 students have <code>G3.x</code> = 0, and they are separated by a
-gap from the next lowest grade. Yet no student has <code>G1.x</code> = 0
-(the lowest <code>G1.x</code> is 4). If these zeros came from very weak
-students, we would expect low but non-zero earlier grades and no gap. A
-more likely explanation is that these students did not take the later
-exams. If <code>G3</code> is the response, these points may strongly
-affect a linear model, so we will need to decide how to handle them.</p>
-</div>
 <div id="why-do-many-variables-appear-twice" class="section level3">
 <h3>Why do many variables appear twice?</h3>
 <pre class="r"><code>x &lt;- grep(&quot;\\.x$&quot;, names(train), value = TRUE) #gets all the .x columns
@@ -558,6 +541,26 @@ colinearity). In particular, columns that seem to be per student
 (<code>studytime</code>, <code>famrel</code>, etc.) seem to have
 incredibly high rates of matching, while columns that could be per class
 (<code>G1</code>, <code>absences</code>, etc.) don’t.</p>
+<p>The variables G1, G2 and G3 appear to be grades. The table above also
+shows that the grades are the variables that differ most between the two
+records. Problems in the response matter most for modeling, so we look
+at the grades more closely.</p>
+</div>
+<div id="zeros-in-the-grades" class="section level3">
+<h3>Zeros in the grades</h3>
+<pre class="r"><code># number of students with a grade of exactly 0, for each exam and each version
+rbind(x = c(G1 = sum(train$G1.x == 0), G2 = sum(train$G2.x == 0), G3 = sum(train$G3.x == 0)),
+      y = c(G1 = sum(train$G1.y == 0), G2 = sum(train$G2.y == 0), G3 = sum(train$G3.y == 0)))</code></pre>
+<pre><code>##   G1 G2 G3
+## x  0 10 23
+## y  0  0  4</code></pre>
+<p>23 students have <code>G3.x</code> = 0, and they are separated by a
+gap from the next lowest grade. Yet no student has <code>G1.x</code> = 0
+(the lowest <code>G1.x</code> is 4). If these zeros came from very weak
+students, we would expect low but non-zero earlier grades and no gap. A
+more likely explanation is that these students did not take the later
+exams. If <code>G3</code> is the response, these points may strongly
+affect a linear model, so we will need to decide how to handle them.</p>
 </div>
 </div>
 <div id="q2-what-kinds-of-variables-do-you-have" class="section level2">
@@ -624,9 +627,9 @@ codebook was provided.</p>
 <ul>
 <li><strong>Binary (two categories)</strong>, e.g. <code>sex</code>
 (F/M), <code>address</code> (R/U, probably rural/urban),
-<code>famsize</code> (GT3/LE3, probably more than 3 / at most 3 family
-members), and the yes/no variables such as <code>higher</code> and
-<code>internet</code>.</li>
+<code>famsize</code> (GT3/LE3, probably Greater Than 3 / Less than or
+Equal to 3 family members), and the yes/no variables such as
+<code>higher</code> and <code>internet</code>.</li>
 <li><strong>Nominal (several categories, no order)</strong>,
 e.g. <code>Mjob</code>, <code>Fjob</code>, <code>reason</code>,
 <code>guardian</code>.</li>
