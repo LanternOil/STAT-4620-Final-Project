@@ -1,17 +1,18 @@
 ---
 title: "STAT 4620 Final Project"
 author: "Group 4"
-date: "2026-12-08"
+date: "2026-12-14"
 output:
-  html_document: default
-  pdf_document: default
+  html_document:
+    code_folding: hide
 ---
 
-```{r setup}
+```{r setup, message=FALSE, warning=FALSE}
 train <- read.csv("train.csv", stringsAsFactors = TRUE)
 test <- read.csv("test.csv", stringsAsFactors = TRUE)
 library(tidyr)
 library(car)
+library(glmnet)
 ```
 
 # Part I: Exploratory Data Analysis (EDA)
@@ -19,6 +20,7 @@ library(car)
 **Goal:** We chose G3 as the response because it looks like an outcome rather than a background characteristic.
 
 ## Q1 Are there any problems with the data?
+
 ```{r q1-check}
 dim(train); dim(test) # dimension check
 str(train) # structure check: type of each variable
@@ -26,37 +28,9 @@ str(train) # structure check: type of each variable
 
 The training set has `r nrow(train)` rows and the test set has `r nrow(test)` rows, with the same `r ncol(train)` columns. Many variable appear twice with the suffix `.x` and `.y`.
 
-```{r var-dist, fig.width=12, fig.height=9, fig.cap="Distribution of every variable in the training set"}
-# Since dim() shows there are 54 columns. A 6 x 9 = 54 grid would fit them all on one page,
-# but each panel would be too small to read, so we use a 3 x 3 grid.
-par(mfrow = c(3, 3))
-for (v in names(train)) barplot(table(train[[v]]), main = v)
-par(mfrow = c(1, 1))
-```
-
-Each row appears to describe a student whose `age` ranges from `r min(train$age)` to `r max(train$age)`, and the data include the school, study time and so on. Specifically:
-
-- **`X` looks like an ID.** Every bar has height 1.
-- **Some variables are very unbalanced, and some categories are very rare.** For example, only 9 students answer "no" for higher.x, and only 2 students have Medu = 0. Such variables carry little information.
-- **`absences` is strongly right-skewed.** Most students have few absences, but absences.x reaches 75. Strangely, even numbers of absences are much more common than odd numbers.
-
 ```{r q1-X}
 length(unique(train$X)) == nrow(train)   # does every student have a different X?
-```
-
-Every student has a different value of `X`, which looks like an ID, so remove it from both sets.
-
-```{r q1-datasetModification}
 train$X <- NULL; test$X <- NULL # X appears to only be an index variable.
-
-#Our data contains .x and .y columns, who's origin we can't determine. 
-#This splits them into 2 different records.
-train_long <- train |>
-  pivot_longer(
-    cols = matches("\\.(x|y)$"),
-    names_to = c(".value", "source"),
-    names_pattern = "^(.*)\\.(x|y)$"
-  )
 ```
 
 ### Why do many variables appear twice?
@@ -73,6 +47,17 @@ all(xc == yc)
 
 This indicates that the `.x` and `.y` variables are likely two different records with the same format.
 
+```{r q1-datasetModification}
+#Our data contains .x and .y columns, who's origin we can't determine. 
+#This splits them into 2 different records.
+train_long <- train |>
+  pivot_longer(
+    cols = matches("\\.(x|y)$"),
+    names_to = c(".value", "source"),
+    names_pattern = "^(.*)\\.(x|y)$"
+  )
+```
+
 ```{r}
 #colSums get total count of matching .x and .y for each column type
 #Divide by nrow to turn this into proportion of matching, then sort
@@ -81,37 +66,50 @@ sort(colSums(train[x] == train[y]) / nrow(train))
 
 This table gives, for each pair, the proportion of rows in which the .x and .y values are exactly equal. Variables such as studytime and famrel that seem to describe the person or the family are equal in about 98% of rows, while the G1, G2, G3 are mostly unequal so they appear to be grades. This suggests that each row means a student who took two different courses with different grades while family and study stay the same.
 
+### Variable Distributions
+
+```{r var-dist, fig.width=12, fig.height=9, fig.cap="Distribution of every variable in the training set"}
+par(mfrow = c(3, 3))
+for (v in names(train_long)) barplot(table(train_long[[v]]), main = v)
+par(mfrow = c(1, 1))
+```
+
+Each row appears to describe a student whose `age` ranges from `r min(train$age)` to `r max(train$age)`, and the data include the school, study time and so on.
+
 ### Zeros in the grades
 
 ```{r q1-zeros}
 # number of students with a grade of exactly 0
-rbind(x = c(G1 = sum(train$G1.x == 0), G2 = sum(train$G2.x == 0), G3 = sum(train$G3.x == 0)),
-      y = c(G1 = sum(train$G1.y == 0), G2 = sum(train$G2.y == 0), G3 = sum(train$G3.y == 0)))
+c(G1 = sum(train_long$G1 == 0), G2 = sum(train_long$G2 == 0), G3 = sum(train_long$G3 == 0))
 ```
 
-`r sum(train$G3.x == 0)` students have `G3.x` = 0, and there  exists an obvious gap from the next lowest grade. Yet no student has `G1.x` = 0. If these zeros came from very weak students, we would expect low but non-zero grades in G1 & G2. A more likely explanation is that these students did not take the later exams.
+`r sum(train_long$G3 == 0)` rows in the training data have `G3` = 0, and there exists an obvious gap from the next lowest grade. Yet no student has `G1.x` = 0. If these zeros came from very weak students, we would expect low but non-zero grades in G1 & G2. A more likely explanation is that these students did not take the later exams.
 
 ## Q2 What kinds of variables do you have?
+
 ```{r}
 summary(train_long) # summary check
 ```
 
 This dataset contains a series of numerical and factor variables:
 
-- **Binary**: `sex` (F/M), `address` (R/U, probably rural/urban), `famsize` (GT3/LE3, probably Greater Than 3 / Less than or Equal to 3 family members).
-- **Nominal**: `reason`, `guardian`.
-- **Ordinal ratings**: `studytime`, `famrel`.
-- **Counts**: `failures` and `absences`.
-- **Grades**: `G1`, `G2`, `G3`.
+-   **Binary**: `sex` (F/M), `address` (R/U, probably rural/urban), `famsize` (GT3/LE3, probably Greater Than 3 / Less than or Equal to 3 family members).
+-   **Nominal**: `reason`, `guardian`.
+-   **Ordinal ratings**: `studytime`, `famrel`.
+-   **Counts**: `failures` and `absences`.
+-   **Grades**: `G1`, `G2`, `G3`.
 
 ## Q3 Is there any missing data?
+
 ```{r}
 sum(is.na(train)); sum(is.na(test))
 ```
+
 There are no missing values in either the training or test set.
 
 ## Q4 Does there appear to be potentially problematic collinearity among the predictor variables?
-```{r}
+
+```{r fig.cap="Linear correlation between different variables. The correlation is given by the color scale, and magnitude represented additionally by circle size"}
 # Select only numeric columns
 num_train <- train_long[, sapply(train_long, is.numeric)]
 
@@ -119,19 +117,333 @@ num_train <- train_long[, sapply(train_long, is.numeric)]
 cor_mat <- cor(num_train, use = "pairwise.complete.obs", method = "pearson")
 corrplot::corrplot(cor_mat, type = "lower")
 ```
+
 It seems that `G1`, `G2`, `G3` are highly collinear with each other. Failures has some effect, and `Walc` and `Dalc` show some collinearity, as does `Medu` and `Fedu`
 
 ## Q5 Can you detect early signs of which variables are likely to be important in predicting the response?
 
-*[add the categorical analysis]*
+```{r q5-num}
+sort(round(cor_mat[, "G3"], 2)) # correlation of each numeric variable with G3
+```
+
+Among the numeric variables, `G1` and `G2` are most strongly related to `G3` (r = `r round(cor_mat["G1", "G3"], 2)` and `r round(cor_mat["G2", "G3"], 2)`). Next is `failures`, which is negative (r = `r round(cor_mat["failures", "G3"], 2)`), means more failures, lower `G3`.
+
+```{r q5-cat, fig.width=12, fig.height=9, fig.cap="G3 within each category of every categorical variable."}
+fac_vars <- c(names(train_long)[sapply(train_long, is.factor)], "source") # categorical columns
+par(mfrow = c(3, 3))
+for (v in fac_vars) boxplot(train_long$G3 ~ train_long[[v]], main = v, xlab = "", ylab = "G3")
+par(mfrow = c(1, 1))
+
+# gap between the highest and lowest category mean of G3
+gap <- sapply(fac_vars, function(v) {
+  m <- tapply(train_long$G3, train_long[[v]], mean) # mean G3 in each category
+  max(m) - min(m)
+})
+gap <- sort(round(gap, 2), decreasing = TRUE)
+gap
+```
+
+Among the categorical variables, the largest differences in mean `G3` between categories are for `` `r names(gap)[1]` ``, `` `r names(gap)[2]` `` and `` `r names(gap)[3]` ``. Some of these gaps come from very small categories (for example, only `r sum(train$higher.x == "no")` students answer "no" for `higher`), so they are less reliable.
+
+`G1` and `G2` would make prediction much easier, but a model that needs them is less useful for predicting `G3` in advance. We will compare models with and without them.
 
 ## Q6 What key figures or numerical summaries describe the most important aspects of the data?
 
-```{r}
-
-```
+-   **The matching table**: each row holds two records of the same student and the grades differ most.
+-   **The zero-grade table**: `r sum(train_long$G3 == 0)` students have `G3` = 0.
+-   **The correlation plot**: `G1` and `G2` are closely tied to `G3`, and `failures` is negatively related to it.
+-   **The boxplots in Q5**: which categorical variables separate high and low `G3`.
 
 ## Q7 Does your EDA suggest which modeling approaches you should try?
-Since several predictors are collinear, we plan to use ridge regression or the LASSO, which handle collinearity; the LASSO can also drop predictors with little predictive value.
 
-At the moment, there's no smoking gun solution. The collinearity plot is the most helpful figure so far, but we still need to explore our options and compare MSEs.
+Since several predictors are collinear, we plan to use LASSO regression to compare with our chosen model, which handle collinearity. The LASSO can also drop predictors with little value.
+
+At the moment, there's no smoking gun solution. The correlation plot is the most helpful figure so far, but we still need to explore our options and compare MSEs.
+
+# Part II: Model analysis
+
+## 1. Motivation
+
+-   **Motivation:** Our objective is to predict students’ final grades (G3) and identify which predictors contribute most to prediction accuracy.
+
+The original training data contain 230 students, each with measurements for two classes identified by the `.x` and `.y` suffixes. We reshape these data into long format so that every student contributes two student–class observations. Class is retained as a categorical predictor, and the student identifier is retained for validation only. The resulting training set has 460 observations, but only 230 distinct students.
+
+```{r data-cleaning}
+read_long <- function(path) {
+  d <- read.csv(path, stringsAsFactors = FALSE)
+  names(d)[1] <- "student_id"
+  shared <- !grepl("\\.[xy]$", names(d))
+  rows <- lapply(c("x", "y"), function(cl) {
+    z <- d[, shared | endsWith(names(d), paste0(".", cl))]
+    names(z) <- sub("\\.[xy]$", "", names(z))
+    z$class <- cl
+    z
+  })
+  z <- do.call(rbind, rows)
+  z$class <- factor(z$class, levels = c("x", "y"))
+  z$H <- pmax(10 - z$G2, 0)
+  stopifnot(!anyNA(z), all(table(z$student_id) == 2), !anyDuplicated(z[, c("student_id", "class")]))
+  z
+}
+train <- read_long("train.csv")
+```
+
+We assume that predictions are made after the second grading period, when G1 and G2 are available. Student identifiers were excluded from the predictors, and `absences` was omitted because the timing of the recorded absence totals is unclear. Ordinary least squares (OLS) regression was chosen because final grades are numeric, the sample is relatively small, and regression coefficients and diagnostic plots are straightforward to interpret.
+
+We consider five candidate models to investigate whether more complex specifications or additional student characteristics improve predictive performance.
+
+```{r candidate-models}
+# models
+models <- list(
+  M0 = G3 ~ 1,
+  M1 = G3 ~ G2 + class,
+  M2 = G3 ~ G1 + G2 + class,
+  M3 = G3 ~ . - student_id - absences - H,
+  M4 = G3 ~ (G1 + G2 + H) * class
+)
+clip <- function(p)
+  pmin(20, pmax(0, p))
+```
+
+-   **M0: Mean-only baseline.** Predicts the mean training grade, providing a benchmark for determining whether predictors improve accuracy.
+-   **M1: Reduced linear regression.** Evaluates the predictive information of the most recent grade (G2) and class membership.
+-   **M2: Academic linear regression.** Adds G1 to investigate whether first-period grades provide additional information beyond G2.
+-   **M3: Full linear regression.** Includes all eligible predictors to investigate whether family background, study habits, health, alcohol consumption and other characteristics improve prediction. Some predictors may overlap, so a more complex model may not generalize better.
+-   **M4: Piecewise linear regression with class interactions.** Uses a hinge at G2 = 10 (the conventional passing-grade threshold) and class interactions to allow different slopes below and above 10 and across classes. This is a candidate specification, rather than a presumption that the threshold is optimal.
+
+## 2. Mathematical description
+
+Let $Y_i=G3_i$ be the final grade for student–class observation $i$, and let $C_i=1$ for class y and $C_i=0$ for class x. Define the hinge $H_i=\max(10-G2_i,0)$. Each model has its own coefficients and error term $\epsilon_i$.
+
+**M0 (mean-only):** $$Y_i=\beta_0+\epsilon_i,\qquad \widehat Y_i=\overline Y_{\mathrm{train}}.$$
+
+**M1 (reduced):** $$Y_i=\beta_0+\beta_1G2_i+\beta_2 C_i+\epsilon_i.$$
+
+**M2 (academic):** $$Y_i=\beta_0+\beta_1G1_i+\beta_2G2_i+\beta_3 C_i+\epsilon_i.$$
+
+**M3 (full):** $$Y_i=\beta_0+\sum_{j=1}^p\beta_j X_{ij}+\epsilon_i,$$ where $X_{ij}$ denotes the eligible predictors, with categorical variables represented by indicator columns. Student ID, absences and the hinge are excluded.
+
+**M4 (piecewise with interactions):** $$\begin{aligned}
+Y_i={}&\beta_0+\beta_1G1_i+\beta_2G2_i+\beta_3H_i+\beta_4C_i\\
+&+\beta_5G1_iC_i+\beta_6G2_iC_i+\beta_7H_iC_i+\epsilon_i.
+\end{aligned}$$
+
+The hinge is zero for G2 at or above 10 and equals $10-G2_i$ below 10. For class x, the G2 slope is $\beta_2-\beta_3$ below 10 and $\beta_2$ at or above 10. Class interactions allow the intercept and all three slopes to differ for class y. The model remains linear in its coefficients.
+
+For all five models, OLS minimizes the residual sum of squares, $\sum_i(Y_i-\widehat Y_i)^2$. Predictions are clipped to the valid grade range [0, 20] for validation and testing; the regression coefficients themselves are fitted without clipping.
+
+## 3. Validation and model selection
+
+We use repeated five-fold cross-validation (five repetitions) on the training data. Both observations belonging to a student stay in the same fold, with 184 students used for fitting and 46 for validation in each split. This avoids leaking information about a student across folds. We use the same folds for all models and select the model with the lowest pooled cross-validation RMSE. MAE measures average absolute error, and predictive $R^2$ compares squared error with variation around the observed mean.
+
+```{r validation}
+# 5 fold CV
+# Deterministic shuffle retained from original analysis to reproduce results.
+make_folds <- function(seed) {
+  ids <- sort(unique(train$student_id))
+  for (i in length(ids):2) {
+    seed <- (16807 * seed) %% 2147483647
+    j <- seed %% i + 1
+    ids[c(i, j)] <- ids[c(j, i)]
+  }
+  rep(1:5, length.out = length(ids))[match(train$student_id, ids)]
+}
+folds <- lapply(c(101, 202, 303, 404, 505), make_folds)
+metrics <- function(y, p)
+  c(
+    MAE = mean(abs(y - p)),
+    RMSE = sqrt(mean((y - p)^2)),
+    R2 = 1 - sum((y - p)^2) / sum((y - mean(y))^2)
+  )
+cv <- function(formula) {
+  pred <- lapply(folds, function(fold) {
+    p <- numeric(nrow(train))
+    for (k in 1:5) {
+      fit <- lm(formula, data = train[fold != k, ])
+      p[fold == k] <- clip(predict(fit, newdata = train[fold == k, ]))
+    }
+    p
+  })
+  metrics(rep(train$G3, length(folds)), unlist(pred))
+}
+comparison <- t(sapply(models, cv))
+knitr::kable(round(comparison, 3), caption = "Repeated grouped cross-validation")
+best <- rownames(comparison)[which.min(comparison[, "RMSE"])]
+final_model <- lm(models[[best]], data = train)
+print(best)
+```
+
+M1 greatly improves on the mean baseline, showing that G2 is highly informative. M2 only slightly reduces RMSE relative to M1. Adding the other predictors in M3 increases validation RMSE, consistent with unnecessary complexity or overfitting. M4 has the lowest validation RMSE (1.732), compared with 1.741 for M2 and 1.749 for M1. However, M1 has the lowest MAE (0.942). We retain M4 because RMSE is the prespecified primary criterion, while recognizing that its advantage is marginal and a simpler model could reasonably be preferred on interpretability grounds.
+
+```{r}
+coefs <- round(coef(final_model), 4)
+print(coefs)
+```
+```{r}
+cat("Predicted change in G3 given unit increase in G2:\n\tin class x:\n\t\tG2<10: ", coefs[3] - coefs[4], "\n\t\tG3>10: ", coefs[3], "\n\tin class y\n\t\tG2<10: ", coefs[3] - coefs[4] + coefs[7] - coefs[8], "\n\t\tG3>10: ", coefs[3] + coefs[7], "\nPredicted change in G3 given unit increase in G1:\n\tin class x: ", coefs[2], "\n\tin class y: ", coefs[2] + coefs[6])
+```
+
+## 4. Assumptions
+
+All five models originally evaluated use OLS. We assess model-specific residual behavior on the training data and consider the shared repeated-observation structure. For M0, residuals have constant fitted values, so a fitted-value plot and predictor-based Breusch–Pagan test are not informative. Normality and constant variance are especially relevant to classical inference; they are not strict requirements for accurate point predictions. We do not treat the assumption tests as formal independent-observation inference because two rows belong to each student.
+
+```{r assumption-summary}
+fitted_models <- lapply(models, function(f) lm(f, data = train))
+
+# Model matrix VIFs, including individual indicator/interaction columns.
+vif_columns <- function(m) {
+  X <- model.matrix(m)[, -1, drop = FALSE]
+  if (ncol(X) == 0) return(numeric(0))
+  v <- sapply(seq_len(ncol(X)), function(j) {
+    if (ncol(X) == 1) return(1)
+    1 / (1 - summary(lm(X[, j] ~ X[, -j, drop = FALSE]))$r.squared)
+  })
+  setNames(v, colnames(X))
+}
+
+check_assumptions <- function(m) {
+  e <- residuals(m)
+  sw <- shapiro.test(e)
+  bp_p <- NA_real_
+  if (m$rank > 1) {
+    X <- model.matrix(m)[, -1, drop = FALSE]
+    BP <- nobs(m) * summary(lm(I(e^2) ~ X))$r.squared
+    bp_p <- pchisq(BP, m$rank - 1, lower.tail = FALSE)
+  }
+  v <- vif_columns(m)
+  ex <- e[train$class == "x"]
+  ey <- e[train$class == "y"][match(train$student_id[train$class == "x"],
+                                   train$student_id[train$class == "y"])]
+  c(W = unname(sw$statistic), Shapiro_p = sw$p.value,
+    BP_p = bp_p, Cook_n = sum(cooks.distance(m) > 4 / nobs(m)),
+    Full_rank = m$rank == ncol(model.matrix(m)),
+    Max_VIF = if (length(v)) max(v) else NA_real_,
+    Paired_r = cor(ex, ey))
+}
+assumptions <- t(sapply(fitted_models, check_assumptions))
+knitr::kable(signif(assumptions[, c("W", "Shapiro_p", "BP_p", "Cook_n")], 4),
+             caption = "Residual tests and influential observations")
+knitr::kable(round(assumptions[, c("Full_rank", "Max_VIF", "Paired_r")], 3),
+             caption = "Rank, column-level VIF and paired residual correlation")
+```
+
+**Appropriate functional form (linearity).** The model assumes an appropriate conditional mean, $E(\epsilon_i\mid X_i)=0$. We examine whether residuals are randomly scattered around zero; this is a diagnostic, not proof that the assumption holds. For M1–M4, the plots show concentrated residuals near zero, with systematic departures at lower fitted grades and some large negative residuals. M4 allows a change of slope and class-specific relationships, but some structure remains. Functional form is therefore only partially supported. M0 has no predictor relationship to assess.
+
+```{r residuals-comparison, fig.width=7, fig.height=5, out.width="95%", fig.cap="Plots of residuals against fitted values to check for any patterns in M1-4."}
+op <- par(mfrow = c(2, 2), mar = c(4, 4, 2.5, 1))
+for (name in names(fitted_models)[-1]) {
+  plot(fitted_models[[name]], which = 1,
+       main = name, sub.caption = "")
+}
+par(op)
+```
+
+**Normality.** For conventional normal-theory inference, the errors should be approximately normally distributed. We examine normal Q-Q plots and Shapiro–Wilk statistics for all models. All five nominal p-values are below 0.05, and the Q-Q plots deviate notably from the reference line. Among the predictor-based models, M3 has the highest W (0.767), but it does not have the best validation performance. M4 has W = 0.694; some students with final grades of zero produce large negative residuals. Normality is not supported.
+
+```{r qq-comparison, fig.width=7, fig.height=5, out.width="95%", fig.cap="Q-Q plots of M1-4."}
+op <- par(mfrow = c(2, 2), mar = c(4, 4, 2.5, 1))
+for (name in names(fitted_models)[-1]) {
+  plot(fitted_models[[name]], which = 2,
+       main = name, sub.caption = "")
+}
+par(op)
+```
+
+**Homoscedasticity (constant error variance).** We assess the scale-location plots, residual standard deviations across G2 ranges, and studentized Breusch–Pagan tests. All predictor-based models have nominal BP p-values below 0.05. For M4, residual SD decreases from 2.700 for G2 scores 6–9 to 0.703 for G2 scores 14–20. This pattern is also evident in the other models. The constant-variance assumption is not supported. The intercept-only M0 has no predictor-based BP test; its residual spread can nevertheless vary with G2, an omitted variable.
+
+```{r scale-comparison, fig.width=7, fig.height=5, out.width="95%", fig.cap="Plots of standardized residuals against fitted values to check for constant error variance in M1-4."}
+op <- par(mfrow = c(2, 2), mar = c(4, 4, 2.5, 1))
+for (name in names(fitted_models)[-1]) {
+  plot(fitted_models[[name]], which = 3,
+       main = name, sub.caption = "")
+}
+par(op)
+```
+
+```{r residual-spread}
+resid_sd <- sapply(fitted_models, function(m)
+  tapply(residuals(m), cut(train$G2, c(-1, 5, 9, 13, 20)), sd))
+knitr::kable(round(resid_sd, 3), caption = "Residual SD by G2 range")
+```
+
+**Independence.** Each student contributes two observations, so independence of the errors cannot be assumed. We calculate the Pearson correlation between paired class x and class y residuals for each model (Paired r in the table). For M4 it is 0.054; a small linear correlation does not establish independence. Grouped cross-validation protects performance evaluation from same-student leakage, but does not correct conventional OLS standard errors or diagnostic-test p-values. If coefficient inference is required, student-cluster robust standard errors would be preferable.
+
+**Multicollinearity.** Perfect linear dependence prevents unique coefficient estimation. All model matrices have full rank. However, G1 and G2 have Pearson correlation 0.855, and weekday and weekend alcohol consumption (Dalc and Walc) have correlation 0.652. We examine variance inflation factors (VIFs) for individual model-matrix columns. In M3, Dalc and Walc have VIFs 2.387 and 2.483, so their overlap alone is not severe. G1 and G2 have VIFs 4.751 and 4.375. M4 has high column-level VIFs (maximum approximately 139) because of the uncentered class interaction terms and correlated grade/hinge predictors. Its individual coefficient estimates require particular caution. These column-level VIFs are coding-dependent and are not generalized VIFs for entire factors.
+
+```{r correlation-vif, echo=FALSE}
+knitr::kable(round(cor(train[, c("G1", "G2", "Dalc", "Walc")]), 3), caption = "Correlation matrix for variables of interest.")
+knitr::kable(round(vif_columns(fitted_models$M3)[c("G1", "G2", "Dalc", "Walc")], 3), caption = "VIFs for variables of interest in M3")
+```
+
+**Influential observations.** We use Cook's distance and the screening threshold $4/n=4/460\approx0.0087$. The assumption summary gives the number of flagged observations for each candidate; M4 has 21. This does not by itself imply data errors, so observations are retained. The final-model Cook's distance plot illustrates the influential points. Because students are paired, these row-level diagnostics do not measure influence of deleting an entire student.
+
+```{r final-cooks, echo=FALSE, fig.width=7, fig.height=3.6, out.width="85%"}
+plot(final_model, which = 4, sub.caption = "", main = "Selected model: Cook's distance")
+abline(h = 4 / nobs(final_model), lty = 2)
+```
+
+**Justification for retaining M4.** None of the candidate models fully satisfies classical OLS assumptions. M4 is retained because it achieves the lowest grouped cross-validation RMSE under our predefined criterion and has an interpretable regression function that accommodates class-specific grade patterns. Residual non-normality, unequal variance, possible student-level dependence and multicollinearity limit conventional inference, particularly for individual coefficients. These issues do not necessarily prevent accurate point prediction. We interpret predictive performance using grouped validation and report the small improvement over simpler models rather than claiming that M4 is universally superior.
+
+## 5. Predictor importance
+
+To investigate which predictors help most in M4, we remove each predictor together with all terms derived from it, refit the reduced model using the same grouped validation folds, and calculate the increase in RMSE. The larger the increase, the more useful the predictor is conditional on the remaining predictors.
+
+```{r predictor-importance}
+if (best == "M4") {
+  reduced <- list(
+    G2 = G3 ~ G1 * class,
+    G1 = G3 ~ (G2 + H) * class,
+    class = G3 ~ G1 + G2 + H
+  )
+  importance <- sapply(reduced, function(f)
+    cv(f)["RMSE"]) - comparison[best, "RMSE"]
+  knitr::kable(round(sort(importance, decreasing = TRUE), 4))
+}
+```
+
+Removing G2 and its derived hinge/interaction terms increases cross-validation RMSE by 0.655, much more than removing class (0.007) or G1 (0.002). Thus G2 is the most helpful predictor in the selected model. This does not establish a causal relationship and does not independently rank all variables omitted from M4.
+
+## 6. LASSO Comparison
+
+```{r}
+x <- model.matrix(G3 ~ . - student_id - absences - H, data = train)[, -1] #drop the intercept column
+y <- train$G3
+ids <- unique(train$student_id)
+set.seed(1)
+foldid <- sample(rep(1:10, length.out = length(ids)))[match(train$student_id, ids)] #keep each student in one fold
+lasso <- cv.glmnet(x, y, alpha = 1, lambda = 10^seq(5, -2, length = 1000), foldid = foldid) #alpha=1 is lasso
+lasso$lambda.min
+sqrt(min(lasso$cvm)) #CV RMSE at lambda.min
+```
+
+
+We also fit a LASSO regression on the same predictors as M3 to test whether automatic variable selection improves prediction. LASSO minimizes $$\frac{1}{2n}\sum_{i=1}^n\left(Y_i-\beta_0-\sum_{j=1}^p\beta_jX_{ij}\right)^2+\lambda\sum_{j=1}^p|\beta_j|,$$ which shrinks coefficients and can set some exactly to zero. We chose $\lambda$ by 10-fold cross-validation, keeping both observations from each student in the same fold. The selected $\lambda$ was 0.0828, with cross-validation RMSE 1.738, compared with 1.732 for M4. This comparison is approximate, because LASSO used different folds, and its RMSE comes from the same cross-validation that chose $\lambda$, which makes it slightly optimistic.
+
+```{r}
+coefs <- coef(lasso, s = "lambda.min")
+coefs <- setNames(as.vector(coefs), rownames(coefs))
+coefs[order(abs(coefs), decreasing = TRUE)]
+```
+The LASSO coefficients when using the selected $\lambda$ are shown, ordered by coefficient magnitude. The results agree with our M4 analysis. LASSO set 26 of 41 predictor coefficients to zero, including study time, free time, going out, health and both alcohol measures. G2 had the largest coefficient (0.950), so each additional G2 point is associated with about one more point of predicted final grade, holding the other variables fixed. G1 was retained but small (0.120), consistent with its small contribution in M4, and class y was associated with a 0.261-point higher predicted grade. LASSO kept several small background effects, such as nursery school attendance (-0.288), family relationship quality (0.185) and past failures (-0.171), but these are much smaller than the effect of a few points of G2 and should be treated as weak associations. Because LASSO shrinks coefficients and predictors are measured on different scales, we do not interpret these values as exact effects or as an importance ranking.
+
+## Results
+
+After selecting the model using training-data validation, we apply the same preprocessing to `test.csv` and evaluate predictions on 304 student–class observations from 152 students. The script checks that no student identifier appears in both datasets.
+
+```{r testing}
+test <- read_long("test.csv")
+stopifnot(!any(test$student_id %in% train$student_id))
+xt <- model.matrix(G3 ~ . - student_id - absences - H, data = test)[, -1]
+preds <- list(M4 = clip(predict(final_model, newdata = test)), LASSO = clip(predict(lasso, s = "lambda.min", newx = xt)))
+knitr::kable(round(t(sapply(preds, metrics, y = test$G3)), 3), caption="Test metrics for final model and LASSO comparison")
+```
+
+The final model achieves test MAE = 1.036, RMSE = 1.649 and predictive $R^2=0.842$, which is about equal to LASSO. On average, the final-grade prediction is about one grade point away from the observed grade on the 0–20 scale. The model is useful when G2 is available, but this is not a beginning-of-year prediction model. The results are specific to these students and classes.
+
+## Summary
+
+**Model Choice** We compared five OLS regression models and a LASSO regression for predicting students' final grades (G3) after the second grading period. Using repeated five-fold cross-validation that kept each student's two classes together, M4 had the lowest RMSE (1.732). M4 uses G1, G2 and class, allows the G2 slope to change at the passing threshold of 10, and lets each slope differ by class. Its advantage was small: the model using only G2 and class (M1) had RMSE 1.749. Adding all background and lifestyle predictors (M3) made predictions worse. LASSO had cross-validation RMSE 1.738, approximately the same as M4.
+
+**What Predicts Final Grades** G2 was by far the most useful predictor. Removing it from M4 increased cross-validation RMSE by 0.655, compared with 0.007 for class and 0.002 for G1. LASSO reached the same conclusion. It kept G2 with a coefficient of 0.950, so each additional G2 point is associated with about one more point on the final grade. It also set 26 of 41 predictor coefficients to zero, including study time, going out, health and both alcohol measures. These variables may still relate to grades, but they add little predictive value once earlier grades are known.
+
+**Test Performance** On 304 class grades from 152 new students, M4 had MAE = 1.036, RMSE = 1.649 and $R^2$ = 0.842. Predictions missed by about one point on the 0–20 scale on average. Test error was close to cross-validation error, so we found no sign of serious overfitting.
