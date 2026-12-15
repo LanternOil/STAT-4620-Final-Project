@@ -118,7 +118,7 @@ cor_mat <- cor(num_train, use = "pairwise.complete.obs", method = "pearson")
 corrplot::corrplot(cor_mat, type = "lower")
 ```
 
-It seems that `G1`, `G2`, `G3` are highly collinear with each other. Failures has some effect, and `Walc` and `Dalc` show some collinearity, as does `Medu` and `Fedu`
+G1 and G2 are highly collinear with each other, and both are strongly correlated with the response G3. Dalc and Walc, and Medu and Fedu, are also moderately collinear.
 
 ## Q5 Can you detect early signs of which variables are likely to be important in predicting the response?
 
@@ -156,9 +156,15 @@ Among the categorical variables, the largest differences in mean `G3` between ca
 
 ## Q7 Does your EDA suggest which modeling approaches you should try?
 
-Since several predictors are collinear, we plan to use LASSO regression to compare with our chosen model, which handle collinearity. The LASSO can also drop predictors with little value.
+The EDA suggests several modeling choices:
 
-At the moment, there's no smoking gun solution. The correlation plot is the most helpful figure so far, but we still need to explore our options and compare MSEs.
+- **G1 and G2 are strongly related to G3**, so we build linear models around them, starting from simple models with G2 alone.
+- **The two records `source` differ in mean G3**, so we include the record as a categorical predictor `class` in Part II.
+- **Several predictors are collinear**, so we also fit the LASSO, which handles collinearity and can drop predictors with little value.
+- **Each student contributes two rows**, which are not independent, so cross-validation must keep both rows of a student in the same fold.
+- **The zeros in G3** will likely appear as large residuals, and the relationship at low scores may differ from that at high scores.
+
+We choose among these models by cross-validation on the training set (RMSE), and use the test set only once, to report the final model's performance.
 
 # Part II: Model analysis
 
